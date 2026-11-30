@@ -1844,12 +1844,16 @@ let pendingScannedToolCode="";
 function capturePendingToolFromUrl(){
  try{
   const params=new URLSearchParams(location.search);
-  const code=(params.get("tool")||params.get("tool_id")||"").trim();
-  if(!code)return;
-  pendingScannedToolCode=code;
-  try{sessionStorage.setItem("mrfix_pending_tool",code);}catch{}
+  const hashParams=new URLSearchParams((location.hash||"").replace(/^#\??/,""));
+  const code=(params.get("tool")||params.get("tool_id")||params.get("toolCode")||params.get("code")||hashParams.get("tool")||hashParams.get("tool_id")||"").trim();
+  if(code){
+   pendingScannedToolCode=code;
+   try{sessionStorage.setItem("mrfix_pending_tool",code);}catch{}
+   try{localStorage.setItem("mrfix_pending_tool",code);}catch{}
+  }
+  const saved=pendingScannedToolCode||(()=>{try{return sessionStorage.getItem("mrfix_pending_tool")||localStorage.getItem("mrfix_pending_tool")||"";}catch{return "";}})();
   const banner=$("pendingToolLogin");
-  if(banner){banner.innerHTML=`Tool QR detected: <strong>${esc(code)}</strong><br>Sign in and MR FIX IT will open this tool in your personal bin.`;banner.classList.remove("hidden");}
+  if(saved&&banner){banner.innerHTML=`Tool QR detected: <strong>${esc(saved)}</strong><br>Sign in and MR FIX IT will open this tool in your personal bin.`;banner.classList.remove("hidden");}
  }catch(err){console.warn("Could not read scanned tool link:",err);}
 }
 function isAdmin(){return profile?.is_admin===true}
@@ -1897,19 +1901,21 @@ async function startApp(){
  const {data:p,error:pe}=await db.from("profiles").select("id,full_name,job_title,is_admin,active,calendar_color").eq("id",user.id).single();
  if(pe||!p||!p.active){await db.auth.signOut();showError("loginError","Your Supabase login is valid, but your MR FIX IT team profile is missing or inactive. Run the updated setup SQL in your Supabase SQL Editor, then sign in again.");return}
  profile=p;await recordLogin(user.id);$("welcomeMessage").textContent="Welcome back, "+(p.full_name||"Team member")+"!";$("heroWelcomeName").textContent=(p.full_name||"Team member");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("whoami").textContent=p.full_name+(p.is_admin?" · Administrator":" · Technician");
- // Draw the chart immediately so it is visible even while database records are loading.
- // loadData() calls render() again when live records arrive.
- try{renderHomeOverview();}catch(chartError){console.error("Initial workshop chart could not render:",chartError);}
- await loadData();
+ // Capture the QR destination before any data refresh or page rendering can change the screen.
  let incomingTool=pendingScannedToolCode;
- try{incomingTool=incomingTool||sessionStorage.getItem("mrfix_pending_tool")||"";}catch{}
- incomingTool=incomingTool||new URLSearchParams(location.search).get("tool")||"";
+ try{incomingTool=incomingTool||sessionStorage.getItem("mrfix_pending_tool")||localStorage.getItem("mrfix_pending_tool")||"";}catch{}
+ incomingTool=incomingTool||new URLSearchParams(location.search).get("tool")||new URLSearchParams(location.search).get("tool_id")||"";
+ try{renderHomeOverview();}catch(chartError){console.error("Initial workshop chart could not render:",chartError);}
+ // A rendering error must not prevent a scanned tool from opening after login.
+ try{await loadData();}catch(loadError){console.error("Workshop refresh failed after sign-in:",loadError);}
  if(incomingTool){
+  pendingScannedToolCode=incomingTool;
+  try{sessionStorage.removeItem("mrfix_pending_tool");localStorage.removeItem("mrfix_pending_tool");}catch{}
+  // Open the scanned tool after the app has finished its initial render.
+  try{openScannedTool(incomingTool);}catch(openError){console.error("Could not open scanned tool:",openError);}
+  // Remove one-time QR parameters; use window.history because the app also has a variable named history.
+  try{const cleanUrl=new URL(location.href);cleanUrl.searchParams.delete("tool");cleanUrl.searchParams.delete("tool_id");cleanUrl.searchParams.delete("toolCode");cleanUrl.searchParams.delete("code");window.history.replaceState({},"",cleanUrl.toString());}catch{}
   pendingScannedToolCode="";
-  try{sessionStorage.removeItem("mrfix_pending_tool");}catch{}
-  openScannedTool(incomingTool);
-  // Remove the one-time QR parameter so refreshing the signed-in app does not reopen it.
-  try{const cleanUrl=new URL(location.href);cleanUrl.searchParams.delete("tool");cleanUrl.searchParams.delete("tool_id");history.replaceState({},"",cleanUrl.toString());}catch{}
  }
  db.removeAllChannels();
  db.channel("mr-fix-it-live").on("postgres_changes",{event:"*",schema:"public",table:"profiles"},loadData).on("postgres_changes",{event:"*",schema:"public",table:"tools"},loadData).on("postgres_changes",{event:"*",schema:"public",table:"tool_movements"},loadData).on("postgres_changes",{event:"*",schema:"public",table:"damage_reports"},loadData).on("postgres_changes",{event:"*",schema:"public",table:"maintenance_records"},loadData).on("postgres_changes",{event:"*",schema:"public",table:"tool_transfer_requests"},loadData).subscribe();
@@ -2547,6 +2553,7 @@ $("fPhoto").addEventListener("change",()=>{
 });
 db.auth.onAuthStateChange((event)=>{if(event==="PASSWORD_RECOVERY"){recovering=true;$("resetPanel").classList.remove("hidden");$("login").classList.remove("hidden");$("app").classList.add("hidden");}});
 capturePendingToolFromUrl();
+$("loginForm")?.addEventListener("submit",()=>capturePendingToolFromUrl(),{capture:true});
 db.auth.getSession().then(({data})=>{if(data.session&&!recovering)startApp()});
 </script>
 </body></html>
