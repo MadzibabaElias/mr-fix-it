@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MR FIX IT — Workshop Tool Management</title>
-<meta name="mrfixit-build" content="technician-save-admin-permissions-initials-2026-11-19">
+<meta name="mrfixit-build" content="technician-save-admin-permissions-initials-qr-login-handover-2026-11-30">
 <style>
 :root{--navy:#101c2c;--blue:#237bdb;--bg:#f3f6fa;--ink:#172536;--muted:#65758a;--line:#e1e8f0;--green:#168653;--red:#c44343}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);font:15px system-ui,-apple-system,Segoe UI,sans-serif;color:var(--ink)}
@@ -406,6 +406,7 @@ label{color:#d9c9a8}small,.muted{color:#aaa69d}
 @media(max-width:700px){.home-chart-wrap{width:min(100%,430px);height:390px}.home-chart-legend .mrfix-submenu-links{gap:5px!important}.home-chart-legend .mrfix-submenu-links button{font-size:10px!important;padding:6px 8px!important}}
 
 .scan-entry input{background:#151a1f;color:#fff;border:1px solid #515a63;border-radius:10px;padding:11px}.scan-entry button{min-height:42px}
+#pendingToolLogin{border:1px solid #c8a45f;background:#342b1d;color:#f5d995;font-weight:700}#pendingToolLogin strong{color:#ffe3a0}
 #binScanResult .tool,#transferScanResult .tool{background:linear-gradient(135deg,#202a2c,#202329)}
 
 /* Personal bin actions */
@@ -420,6 +421,7 @@ label{color:#d9c9a8}small,.muted{color:#aaa69d}
 <section id="login" class="panel">
 
 <h2>Workshop sign in</h2><p class="muted">Use the account created for you by an administrator.</p>
+<div id="pendingToolLogin" class="notice hidden" role="status" aria-live="polite" style="margin:12px 0"></div>
 <form id="loginForm"><label>Email address</label><input id="email" type="email" required autocomplete="username"><label>Password</label><input id="password" type="password" required autocomplete="current-password"><div class="actions" style="margin-top:14px"><button class="primary">Sign in</button><button type="button" onclick="forgotPassword()">Forgot password?</button></div></form>
 <div class="actions" style="margin-top:10px"><button type="button" class="dark" onclick="signInPasskey()">Sign in with Face ID / fingerprint / passkey</button></div>
 <div id="loginError"></div><p class="muted" style="margin-top:14px">Passkey sign-in uses your device's built-in Face ID, fingerprint, PIN or Windows Hello where supported. Your face or fingerprint data stays with your device.</p><div id="resetPanel" class="hidden"><hr><h3>Choose a new password</h3><label>New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="8"><button class="primary" type="button" onclick="saveNewPassword()" style="margin-top:10px">Update password</button></div>
@@ -1838,6 +1840,18 @@ let calendarSnapshotRequest=0;
 let recovering=false;
 let loginActivity=[];
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let pendingScannedToolCode="";
+function capturePendingToolFromUrl(){
+ try{
+  const params=new URLSearchParams(location.search);
+  const code=(params.get("tool")||params.get("tool_id")||"").trim();
+  if(!code)return;
+  pendingScannedToolCode=code;
+  try{sessionStorage.setItem("mrfix_pending_tool",code);}catch{}
+  const banner=$("pendingToolLogin");
+  if(banner){banner.innerHTML=`Tool QR detected: <strong>${esc(code)}</strong><br>Sign in and MR FIX IT will open this tool in your personal bin.`;banner.classList.remove("hidden");}
+ }catch(err){console.warn("Could not read scanned tool link:",err);}
+}
 function isAdmin(){return profile?.is_admin===true}
 function showError(id,msg){$(id).innerHTML='<div class="error">'+esc(msg)+'</div>'}
 async function signIn(e){e.preventDefault();$("loginError").innerHTML="";const {error}=await db.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value});if(error){showError("loginError",error.message);return}await startApp()}
@@ -1887,8 +1901,16 @@ async function startApp(){
  // loadData() calls render() again when live records arrive.
  try{renderHomeOverview();}catch(chartError){console.error("Initial workshop chart could not render:",chartError);}
  await loadData();
- const incomingTool=new URLSearchParams(location.search).get("tool");
- if(incomingTool){openScannedTool(incomingTool);}
+ let incomingTool=pendingScannedToolCode;
+ try{incomingTool=incomingTool||sessionStorage.getItem("mrfix_pending_tool")||"";}catch{}
+ incomingTool=incomingTool||new URLSearchParams(location.search).get("tool")||"";
+ if(incomingTool){
+  pendingScannedToolCode="";
+  try{sessionStorage.removeItem("mrfix_pending_tool");}catch{}
+  openScannedTool(incomingTool);
+  // Remove the one-time QR parameter so refreshing the signed-in app does not reopen it.
+  try{const cleanUrl=new URL(location.href);cleanUrl.searchParams.delete("tool");cleanUrl.searchParams.delete("tool_id");history.replaceState({},"",cleanUrl.toString());}catch{}
+ }
  db.removeAllChannels();
  db.channel("mr-fix-it-live").on("postgres_changes",{event:"*",schema:"public",table:"profiles"},loadData).on("postgres_changes",{event:"*",schema:"public",table:"tools"},loadData).on("postgres_changes",{event:"*",schema:"public",table:"tool_movements"},loadData).on("postgres_changes",{event:"*",schema:"public",table:"damage_reports"},loadData).on("postgres_changes",{event:"*",schema:"public",table:"maintenance_records"},loadData).on("postgres_changes",{event:"*",schema:"public",table:"tool_transfer_requests"},loadData).subscribe();
 }
@@ -2055,18 +2077,18 @@ function openScannedTool(code){
  const value=String(code||"").trim();if(!value)return;
  const t=tools.find(x=>(x.tool_code||"").toLowerCase()===value.toLowerCase()||(x.id||"").toLowerCase()===value.toLowerCase());
  if(!t){go("bins");showBin(profile.id);const host=$("binScanResult");if(host)host.innerHTML='<div class="error">Tool ID not found. Check the QR code or enter the correct ID.</div>';return;}
- if(t.borrower_id&&t.borrower_id!==profile.id){go("transfers");renderScannedToolDetails(value);}
- else{go("bins");showBin(profile.id);renderScannedToolDetails(value);}
+ go("bins");
+ showBin(profile.id);
+ renderScannedToolDetails(value);
  const input=$("binScanCode");if(input)input.value=value;
- const target=t.borrower_id&&t.borrower_id!==profile.id?$("transferScanResult") : $("binScanResult");
- target?.scrollIntoView({behavior:"smooth",block:"nearest"});
+ $("binScanResult")?.scrollIntoView({behavior:"smooth",block:"nearest"});
 }
 function renderScannedToolDetails(code){
  const value=String(code||"").trim();
  const t=tools.find(x=>(x.tool_code||"").toLowerCase()===value.toLowerCase()||(x.id||"").toLowerCase()===value.toLowerCase());
  if(!t)return;
  const otherHolder=!!t.borrower_id&&t.borrower_id!==profile.id;
- const host=otherHolder?$("transferScanResult") : $("binScanResult");
+ const host=$("binScanResult");
  if(!host)return;
  const borrower=people.find(p=>p.id===t.borrower_id);
  const safePhotoUrl=(()=>{try{const u=new URL(t.photo_url||"");return u.protocol==="https:"?u.href:""}catch{return ""}})();
@@ -2517,6 +2539,7 @@ $("fPhoto").addEventListener("change",()=>{
  reader.readAsDataURL(file);
 });
 db.auth.onAuthStateChange((event)=>{if(event==="PASSWORD_RECOVERY"){recovering=true;$("resetPanel").classList.remove("hidden");$("login").classList.remove("hidden");$("app").classList.add("hidden");}});
+capturePendingToolFromUrl();
 db.auth.getSession().then(({data})=>{if(data.session&&!recovering)startApp()});
 </script>
 </body></html>
