@@ -2088,26 +2088,33 @@ function renderScannedToolDetails(code){
  const t=tools.find(x=>(x.tool_code||"").toLowerCase()===value.toLowerCase()||(x.id||"").toLowerCase()===value.toLowerCase());
  if(!t)return;
  const otherHolder=!!t.borrower_id&&t.borrower_id!==profile.id;
+ const isMine=t.borrower_id===profile.id;
+ const available=!t.borrower_id&&toolStatus(t)==="Available";
  const host=$("binScanResult");
  if(!host)return;
  const borrower=people.find(p=>p.id===t.borrower_id);
  const safePhotoUrl=(()=>{try{const u=new URL(t.photo_url||"");return u.protocol==="https:"?u.href:""}catch{return ""}})();
  const photo=safePhotoUrl?`<img loading="lazy" src="${esc(safePhotoUrl)}" alt="${esc(t.name)}" style="width:92px;height:92px;object-fit:cover;border-radius:12px">`:"";
  const pending=transferRequests.find(r=>r.tool_id===t.id&&r.requester_id===profile.id&&["Pending Approval","Approved - Awaiting Receipt"].includes(r.status));
+ const choiceStyle="min-width:120px;flex:1;padding:14px 18px;font-size:16px;font-weight:800";
  let actions="";
  if(otherHolder){
-  if(pending?.status==="Approved - Awaiting Receipt")actions=`<div class="notice">Request approved. Once you physically receive this tool, scan it again and confirm receipt.<div class="actions"><button class="primary" type="button" onclick="completeToolTransfer('${esc(pending.id)}')">Confirm received & move to my bin</button></div></div>`;
-  else if(pending?.status==="Pending Approval")actions='<div class="notice">Your request is waiting for '+esc(borrower?.full_name||"the current holder")+' or Omm to approve it.</div>';
-  else actions=`<button class="primary" type="button" onclick="requestToolTransfer('${esc(t.id)}')">Request this tool from ${esc(borrower?.full_name||"current holder")}</button>`;
- }else if(t.borrower_id===profile.id){
-  actions=`<div class="notice">This tool is in your bin. You are the current holder and can return it.</div><button class="primary" type="button" onclick="returnScannedTool('${esc(t.id)}')">Save Return</button>`;
- }else if(toolStatus(t)==="Available"){
-  actions=`<div class="fields" style="margin-top:10px"><div><label>Job card / site reference *</label><input id="scanJobReference" required placeholder="Enter job reference"></div><div><label>Work to be performed *</label><input id="scanWorkDescription" required placeholder="What will this tool be used for?"></div></div><button class="primary" type="button" onclick="borrowScannedTool('${esc(t.id)}')">Save Borrowing</button>`;
+  actions=`<div class="notice">This tool is currently held by <strong>${esc(borrower?.full_name||"another technician")}</strong>. You cannot borrow or return it directly.</div>${pending?.status==="Approved - Awaiting Receipt"?`<div class="notice">Request approved. Once you physically receive this tool, scan it again and confirm receipt.<div class="actions"><button class="primary" type="button" onclick="completeToolTransfer('${esc(pending.id)}')">Confirm received & move to my bin</button></div></div>`:pending?.status==="Pending Approval"?'<div class="notice">Your request is waiting for the current holder or Omm to approve it.</div>':`<button class="primary" type="button" style="${choiceStyle}" onclick="requestToolTransfer('${esc(t.id)}')">REQUEST TOOL</button>`}`;
+ }else if(isMine){
+  actions=`<div class="notice">This tool is in your personal bin. Choose RETURN to hand it back.</div><div class="actions"><button type="button" disabled style="${choiceStyle};opacity:.45">BORROW — Not available</button><button class="primary" type="button" style="${choiceStyle}" onclick="returnScannedTool('${esc(t.id)}')">RETURN TOOL</button></div>`;
+ }else if(available){
+  actions=`<div class="notice">This tool is available. Choose BORROW to add it to your personal bin.</div><div class="actions"><button class="primary" type="button" style="${choiceStyle}" onclick="showScannedBorrowForm('${esc(t.id)}')">BORROW TOOL</button><button type="button" disabled style="${choiceStyle};opacity:.45">RETURN — Not in your bin</button></div><div id="scanBorrowForm" class="hidden"><div class="fields" style="margin-top:10px"><div><label>Job card / site reference *</label><input id="scanJobReference" required placeholder="Enter job reference"></div><div><label>Work to be performed *</label><input id="scanWorkDescription" required placeholder="What will this tool be used for?"></div></div><button class="primary" type="button" onclick="borrowScannedTool('${esc(t.id)}')">CONFIRM BORROWING</button></div>`;
  }else{
-  actions=`<div class="notice">This tool cannot be borrowed. Current status: <strong>${esc(toolStatus(t))}</strong>. Please contact Omm if it needs attention.</div>`;
+  actions=`<div class="notice">This tool cannot be borrowed or returned right now. Current status: <strong>${esc(toolStatus(t))}</strong>. Please contact Omm if it needs attention.</div><div class="actions"><button type="button" disabled style="${choiceStyle};opacity:.45">BORROW — Unavailable</button><button type="button" disabled style="${choiceStyle};opacity:.45">RETURN — Not in your bin</button></div>`;
  }
- host.innerHTML=`<div class="tool" style="display:block;border:1px solid #d6b46a;margin:10px 0;padding:14px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${photo}<div style="flex:1;min-width:170px"><strong style="font-size:18px">${esc(t.name||"Tool")}</strong><div class="muted">Tool ID: ${esc(t.tool_code||t.id)} · ${esc(t.category||"Uncategorised")}</div><div style="margin-top:6px">${statusPill(t)}</div><div class="muted">${otherHolder?"Current holder: "+esc(borrower?.full_name||"Technician"):t.borrower_id===profile.id?"Assigned to your bin":"Available for borrowing"}</div></div></div><div style="margin-top:12px">${actions}</div></div>`;
+ host.innerHTML=`<div class="tool" style="display:block;border:1px solid #d6b46a;margin:10px 0;padding:14px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${photo}<div style="flex:1;min-width:170px"><strong style="font-size:18px">${esc(t.name||"Tool")}</strong><div class="muted">Tool ID: ${esc(t.tool_code||t.id)} · ${esc(t.category||"Uncategorised")}</div><div style="margin-top:6px">${statusPill(t)}</div><div class="muted">${otherHolder?"Current holder: "+esc(borrower?.full_name||"Technician"):isMine?"Assigned to your personal bin":"Available for borrowing"}</div></div></div><div style="margin-top:12px">${actions}</div></div>`;
 }
+function showScannedBorrowForm(toolId){
+ const t=tools.find(x=>x.id===toolId);
+ if(!t||t.borrower_id||toolStatus(t)!=="Available")return alert("This tool is no longer available to borrow. Please scan it again.");
+ const form=$("scanBorrowForm");if(form){form.classList.remove("hidden");form.scrollIntoView({behavior:"smooth",block:"nearest"});}
+}
+
 async function borrowScannedTool(toolId){
  const t=tools.find(x=>x.id===toolId);if(!t)return alert("Tool record not found.");
  if(t.borrower_id||toolStatus(t)!=="Available")return alert("This tool is not available. Scan again to see its current status.");
